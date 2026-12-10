@@ -15,32 +15,44 @@ vitis_client = Any
 log = Logger("platform")
 
 
-def _edit_bsp_yaml_value(bsp_yaml_path: str, param_name: str, new_value: str) -> None:
+def _edit_bsp_yaml_value(bsp_yaml_path: str, param_name: str, new_value: str) -> bool:
     """
     Directly edit a value in bsp.yaml file.
 
     This is a workaround for domain.set_config() API in Vitis 2024.1 seemingly not working.
 
+    The parameter name is matched without regard to case. configparser
+    lowercases option names, so a domain .conf line such as
+    `param_XILTIMER_tick_timer = ps7_scutimer_0` arrives here as
+    'xiltimer_tick_timer', while bsp.yaml spells it 'XILTIMER_tick_timer'.
+
     Args:
         bsp_yaml_path: Path to the bsp.yaml file
         param_name: Parameter name (e.g., 'proc_extra_compiler_flags', 'standalone_stdin')
         new_value: New value to set
+
+    Returns:
+        True if bsp.yaml has the parameter and its value was set, False if it
+        has no parameter of that name.
     """
     with open(bsp_yaml_path, 'r') as f:
         content = f.read()
 
+    key = f'{param_name}:'.lower()
     lines = content.split('\n')
     new_lines = []
     in_target_param = False
+    found = False
 
     for line in lines:
-        if f'{param_name}:' in line and param_name in line:
+        if key in line.lower():
             in_target_param = True
             new_lines.append(line)
         elif in_target_param and 'value:' in line:
             indent = len(line) - len(line.lstrip())
             new_lines.append(' ' * indent + f"value: '{new_value}'")
             in_target_param = False
+            found = True
         else:
             new_lines.append(line)
 
@@ -53,6 +65,8 @@ def _edit_bsp_yaml_value(bsp_yaml_path: str, param_name: str, new_value: str) ->
 
     with open(bsp_yaml_path, 'w') as f:
         f.write('\n'.join(final_lines))
+
+    return found
 
 
 class VitisPlatformDomain(object):
@@ -129,8 +143,11 @@ class VitisPlatformDomain(object):
             log.debug(f"Setting compiler flags: {flags}")
             try:
                 bsp_yaml_path = self.__get_bsp_yaml_path()
-                _edit_bsp_yaml_value(bsp_yaml_path, "proc_extra_compiler_flags", f" {flags}")
-                log.debug(f"Successfully set compiler flags: {flags}")
+                if _edit_bsp_yaml_value(bsp_yaml_path, "proc_extra_compiler_flags", f" {flags}"):
+                    log.debug(f"Successfully set compiler flags: {flags}")
+                else:
+                    log.error(f"Failed to set compiler flags '{flags}': {bsp_yaml_path}"
+                              " has no parameter proc_extra_compiler_flags")
             except Exception as e:
                 log.error(f"Failed to set compiler flags '{flags}': {e}")
                 raise
@@ -148,8 +165,11 @@ class VitisPlatformDomain(object):
             stdin = self.__config.get("os", "stdin")
             log.debug(f"Setting stdin to {stdin}")
             try:
-                _edit_bsp_yaml_value(bsp_yaml_path, f"{os_name}_stdin", stdin)
-                log.debug(f"Successfully set stdin to {stdin}")
+                if _edit_bsp_yaml_value(bsp_yaml_path, f"{os_name}_stdin", stdin):
+                    log.debug(f"Successfully set stdin to {stdin}")
+                else:
+                    log.error(f"Failed to set stdin to '{stdin}': {bsp_yaml_path}"
+                              f" has no parameter {os_name}_stdin")
             except Exception as e:
                 log.error(f"Failed to set stdin to '{stdin}': {e}")
                 raise
@@ -158,8 +178,11 @@ class VitisPlatformDomain(object):
             stdout = self.__config.get("os", "stdout")
             log.debug(f"Setting stdout to {stdout}")
             try:
-                _edit_bsp_yaml_value(bsp_yaml_path, f"{os_name}_stdout", stdout)
-                log.debug(f"Successfully set stdout to {stdout}")
+                if _edit_bsp_yaml_value(bsp_yaml_path, f"{os_name}_stdout", stdout):
+                    log.debug(f"Successfully set stdout to {stdout}")
+                else:
+                    log.error(f"Failed to set stdout to '{stdout}': {bsp_yaml_path}"
+                              f" has no parameter {os_name}_stdout")
             except Exception as e:
                 log.error(f"Failed to set stdout to '{stdout}': {e}")
                 raise
@@ -208,8 +231,11 @@ class VitisPlatformDomain(object):
                     log.debug(f"Setting {lib_name} parameter {param_name} = {param_value}")
                     try:
                         bsp_yaml_path = self.__get_bsp_yaml_path()
-                        _edit_bsp_yaml_value(bsp_yaml_path, param_name, param_value)
-                        log.debug(f"Successfully set {lib_name} parameter {param_name} = {param_value}")
+                        if _edit_bsp_yaml_value(bsp_yaml_path, param_name, param_value):
+                            log.debug(f"Successfully set {lib_name} parameter {param_name} = {param_value}")
+                        else:
+                            log.error(f"Failed to set {lib_name} parameter {param_name}:"
+                                      f" {bsp_yaml_path} has no parameter of that name")
                     except Exception as e:
                         log.error(f"Failed to set {lib_name} parameter {param_name}: {e}")
                         continue
